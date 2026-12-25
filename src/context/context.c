@@ -2300,7 +2300,19 @@ static thvar_t map_ite_to_bv(context_t *ctx, composite_term_t *ite) {
 
   assert(ite->arity == 3);
 
+  // -------ite-releated : liumh-------------
+  ctx->control_level++ ;
+  ctx->control_init_act *= ctx->core->factor_f ;
+  ctx->control_flag = true ;
+  // ----------------------------------------
+
   c = internalize_to_literal(ctx, ite->arg[0]);
+
+  // liumh: ite-releated---------------------
+  ctx->control_flag = false ;
+  ctx->branch_flag = false ;
+  // ----------------------------------------
+
   if (c == true_literal) {
     return internalize_to_bv(ctx, ite->arg[1]);
   }
@@ -2310,7 +2322,18 @@ static thvar_t map_ite_to_bv(context_t *ctx, composite_term_t *ite) {
 
   // no simplification
   x = internalize_to_bv(ctx, ite->arg[1]);
+
+  // liumh: ite-releated---------------------
+  ctx->branch_flag = true ;
+  // ----------------------------------------
+
   y = internalize_to_bv(ctx, ite->arg[2]);
+
+  // liumh: ite-releated---------------------
+  ctx->branch_flag = false ;
+  ctx->control_level-- ;
+  ctx->control_init_act /= ctx->core->factor_f ;
+  // ----------------------------------------
 
   return ctx->bv.create_bvite(ctx->bv_solver, c, x, y);
 }
@@ -4090,6 +4113,26 @@ static literal_t internalize_to_literal(context_t *ctx, term_t t) {
   }
 
  done:
+  // liumh: ite-related -----------------------------
+  if (!ctx->core->ite_off && ctx->core->heap.activity[l>>1] == 0) {
+    ctx->core->control_level[l>>1] = ctx->control_level ;
+    ctx->core->control_flag[l>>1] = ctx->control_flag ;
+    ctx->core->branch_flag[l>>1] = ctx->branch_flag ;
+    double ctx_control_init_act = ctx->control_init_act ;
+    if (ctx->control_flag) {
+      ctx_control_init_act *= ctx->core->factor_a ;
+    } 
+    bool ctx_branch_flag = ctx->branch_flag ;
+    if (ctx->core->flag_local && ctx->core->phase_init == VAL_UNDEF_FALSE) {
+      ctx_branch_flag = !ctx_branch_flag ;
+    }
+    if (ctx_branch_flag) {
+      // 是把control成立，选择器的选择输入为默认复位端变量
+      ctx_control_init_act *= ctx->core->factor_b ;
+    }
+    set_bvar_activity(ctx->core, l>>1, ctx_control_init_act) ;
+  }
+  // ------------------------------------------------
   return l ^ polarity;
 }
 
@@ -6565,6 +6608,12 @@ void init_context(context_t *ctx, term_table_t *terms, smt_logic_t logic,
   init_solvers(ctx);
 
   ctx->en_quant = false;
+  // liumh: ite-related -----------------------------
+  ctx->control_level = 0 ;
+  ctx->control_flag = 0 ;
+  ctx->branch_flag = 0 ;
+  ctx->control_init_act = ctx->core->factor_f ;
+  // ------------------------------------------------
 }
 
 

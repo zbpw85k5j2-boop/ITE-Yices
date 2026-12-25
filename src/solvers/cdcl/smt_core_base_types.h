@@ -80,6 +80,12 @@ static inline literal_t mk_lit(bvar_t x, uint32_t sign) {
   return (x<<1)|sign;
 }
 
+// liumh: ite-related -----------------------------
+// control level
+#define CONTROL_DACAY_FACTOR 0.75
+#define CONTROL_LEVEL_FACTOR 1.2
+#define BRANCH_FACTOR 1.11
+// ------------------------------------------------
 
 /*
  * Extract variable and sign

@@ -1058,6 +1058,21 @@ typedef struct smt_core_s {
   tracer_t *trace;
 
   bool interrupt_push;
+
+  // liumh: ite-releated-----------------------------
+  int16_t *control_level ;
+  bool *control_flag ;
+  bool *branch_flag ;
+  // ------------------------------------------------
+
+  // experiment switches: phase policy + ITE toggle
+  uint8_t phase_init;   // VAL_UNDEF_FALSE or VAL_UNDEF_TRUE
+  bool phase_save;      // lightweight polarity caching on/off
+  bool ite_off;         // disable ITE-VSIDS seeding/bumping
+  bool flag_local;      // interpret branch_flag w.r.t. the process default polarity
+  double factor_f;      // control-layer decay factor F
+  double factor_a;      // control-variable coefficient a
+  double factor_b;      // default-branch coefficient b
 } smt_core_t;
 
 

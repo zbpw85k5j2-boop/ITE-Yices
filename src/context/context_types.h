@@ -754,6 +754,12 @@ struct context_s {
   // flag for enabling adding quant instances
   bool en_quant;
 
+  // ite-related flags : liumh
+  int16_t control_level ; // control level for ite
+  bool control_flag ; // control flag for ite
+  bool branch_flag ; // branch flag for ite
+  double control_init_act ;
+
   // true when the supplemental MCSAT satellite is configured in CDCL(T) mode
   bool mcsat_supplement;
 

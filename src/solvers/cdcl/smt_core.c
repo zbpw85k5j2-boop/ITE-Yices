@@ -23,6 +23,8 @@
 #include <assert.h>
 #include <stddef.h>
 #include <float.h>
+#include <stdlib.h>
+#include <string.h>
 
 #include "solvers/cdcl/smt_core.h"
 #include "utils/gcd.h"
@@ -1577,6 +1579,39 @@ void init_smt_core(smt_core_t *s, uint32_t n, void *th,
   s->level[-1] = UINT32_MAX;
   s->value[-1] = VAL_UNDEF_FALSE;
 
+  // liumh: ite-related -----------------------------
+  s->control_level = (int16_t *) safe_malloc((n + 1) * sizeof(int16_t)) + 1;
+  s->control_flag = (bool *) safe_malloc((n + 1) * sizeof(bool)) + 1;
+  s->branch_flag = (bool *) safe_malloc((n + 1) * sizeof(bool)) + 1;
+  // ------------------------------------------------
+
+  // experiment switches (env):
+  //   YICES_PHASE = all0 | all1 | def0 | def1   (default def0, stock behavior)
+  //   YICES_ITE   = off                          (default on)
+  {
+    const char *ph = getenv("YICES_PHASE");
+    s->phase_init = VAL_UNDEF_FALSE;
+    s->phase_save = true;
+    if (ph != NULL) {
+      if (strcmp(ph, "all0") == 0) { s->phase_init = VAL_UNDEF_FALSE; s->phase_save = false; }
+      else if (strcmp(ph, "all1") == 0) { s->phase_init = VAL_UNDEF_TRUE; s->phase_save = false; }
+      else if (strcmp(ph, "def0") == 0) { s->phase_init = VAL_UNDEF_FALSE; s->phase_save = true; }
+      else if (strcmp(ph, "def1") == 0) { s->phase_init = VAL_UNDEF_TRUE; s->phase_save = true; }
+    }
+    const char *ite = getenv("YICES_ITE");
+    s->ite_off = (ite != NULL && strcmp(ite, "off") == 0);
+    const char *fm = getenv("YICES_FLAGMODE");
+    s->flag_local = (fm != NULL && strcmp(fm, "local") == 0);
+    // ITE-VSIDS coefficients (defaults = mild triple 0.75/1.2/1.11)
+    s->factor_f = 0.75; s->factor_a = 1.2; s->factor_b = 1.11;
+    const char *ef = getenv("YICES_F");
+    const char *ea = getenv("YICES_A");
+    const char *eb = getenv("YICES_B");
+    if (ef) { double v = atof(ef); if (v > 0 && v < 1) s->factor_f = v; }
+    if (ea) { double v = atof(ea); if (v > 1) s->factor_a = v; }
+    if (eb) { double v = atof(eb); if (v > 1) s->factor_b = v; }
+  }
+
   /*
    * Literal-indexed arrays
    */
@@ -1798,6 +1833,12 @@ static void extend_smt_core(smt_core_t *s, uint32_t n) {
   s->level = (uint32_t *) safe_realloc(s->level - 1, (n + 1) * sizeof(uint32_t)) + 1;
   s->mark = extend_bitvector(s->mark, n);
 
+  // liumh: ite-related -----------------------------
+  s->control_level = (int16_t *) safe_realloc(s->control_level - 1, (n + 1) * sizeof(int16_t)) + 1;
+  s->control_flag = (bool *) safe_realloc(s->control_flag - 1, (n + 1) * sizeof(bool)) + 1;
+  s->branch_flag = (bool *) safe_realloc(s->branch_flag - 1, (n + 1) * sizeof(bool)) + 1;
+  // ------------------------------------------------
+
   s->bin = (literal_t **) safe_realloc(s->bin, lsize * sizeof(literal_t *));
   s->watch = (link_t *) safe_realloc(s->watch, lsize * sizeof(link_t));
 
@@ -1879,9 +1920,15 @@ static void init_variable(smt_core_t *s, bvar_t x) {
   literal_t l0, l1;
 
   clr_bit(s->mark, x);
-  s->value[x] = VAL_UNDEF_FALSE;
+  s->value[x] = s->phase_init;
   s->antecedent[x] = mk_literal_antecedent(null_literal);
   s->level[x] = UINT32_MAX;
+
+  // liumh: ite-related-----------------------
+  s->control_level[x] = 0 ;
+  s->control_flag[x] = false ;
+  s->branch_flag[x] = false ;
+  // -----------------------------------------
 
   // HACK for testing initial order
   //  assert(s->heap.heap_index[x] < 0);
@@ -2297,7 +2344,27 @@ static void increase_bvar_activity(smt_core_t *s, bvar_t x) {
 #endif
 
   heap = &s->heap;
-  if ((heap->activity[x] += heap->act_increment) > VAR_ACTIVITY_THRESHOLD) {
+
+  // liumh: ite-related----------------------------------------
+  double act_increment = heap->act_increment;
+  if (!s->ite_off && s->control_level[x] != 0) {
+    act_increment *= ((s->control_level[x] + 2 ) / (s->control_level[x] + 1));
+    if (s->control_flag[x]) {
+      act_increment *= s->factor_a ;
+    }
+    bool bflag = s->branch_flag[x];
+    if (s->flag_local && s->phase_init == VAL_UNDEF_FALSE) {
+      bflag = !bflag;  // default polarity 0: default branch is the false branch
+    }
+    if (bflag) {
+      act_increment *= s->factor_b ;
+    }
+  }
+  
+  // ----------------------------------------------------------
+
+  // if ((heap->activity[x] += heap->act_increment) > VAR_ACTIVITY_THRESHOLD) {
+  if ((heap->activity[x] += act_increment) > VAR_ACTIVITY_THRESHOLD) {
     rescale_var_activities(heap, s->nvars);
 #if DEBUG
     rescaled = true;
@@ -2390,7 +2457,7 @@ static void backtrack(smt_core_t *s, uint32_t back_level) {
 
     // clear assignment of x, keep polarity bit
     x = var_of(l);
-    s->value[x] &= 1;
+    s->value[x] = s->phase_save ? (s->value[x] & 1) : s->phase_init;
     heap_insert(&s->heap, x);
 
     assert(literal_value(s, l) == VAL_UNDEF_TRUE);
